@@ -29,6 +29,7 @@ IDX_LEFT_EYE_OUTER = 33
 IDX_RIGHT_EYE_OUTER = 263
 IDX_MOUTH_LEFT = 61
 IDX_MOUTH_RIGHT = 291
+IDX_NOSE_BRIDGE = 168
 IDX_2D = (
     IDX_NOSE,
     IDX_CHIN,
@@ -192,17 +193,26 @@ def face_sightings_from_frame(
     *,
     time_sec: float = 0.0,
     min_eye_px: float = 18.0,
+    quality_cfg: Optional[dict] = None,
 ) -> list:
     """
     Faces with a bounding box and whether both eyes are in frame.
 
     Returns FaceSighting objects. A face without both eyes is not a seat.
+    Lighting / contrast failures set quality_note (orientation honesty).
     """
     from worker.face_registrar import FaceSighting
+    from worker.frame_quality import assess_frame_quality, quality_thresholds_from_config
+    from worker.skin_roi import forehead_luma
 
     if landmarker is None or frame_bgr is None or frame_bgr.size == 0:
         return []
     h, w = frame_bgr.shape[:2]
+    thr = quality_thresholds_from_config(quality_cfg)
+    qcfg = quality_cfg or {}
+    prefer_skin = bool(qcfg.get("prefer_skin_roi_luma", True))
+    skin_min = float(qcfg.get("skin_luma_min", 70))
+    skin_max = float(qcfg.get("skin_luma_max", 210))
     out: list = []
     for lm_px in detect_faces_landmarks(landmarker, frame_bgr):
         if lm_px.shape[0] <= max(IDX_LEFT_EYE_OUTER, IDX_RIGHT_EYE_OUTER):
@@ -227,6 +237,35 @@ def face_sightings_from_frame(
             pose = head_pose_from_landmarks_px(lm_px, w, h)
             if pose is not None:
                 yaw, pitch, _roll = pose
+        xi1, yi1 = max(0, int(x1)), max(0, int(y1))
+        xi2, yi2 = min(w, int(x2)), min(h, int(y2))
+        crop = frame_bgr[yi1:yi2, xi1:xi2] if yi2 > yi1 and xi2 > xi1 else frame_bgr
+        skin = forehead_luma(frame_bgr, lm_px) if prefer_skin else None
+        mean_luma = skin
+        luma_min, luma_max = thr["luma_min"], thr["luma_max"]
+        if skin is not None:
+            luma_min, luma_max = skin_min, skin_max
+        nose = (float(lm_px[IDX_NOSE, 0]), float(lm_px[IDX_NOSE, 1]))
+        bridge = None
+        if lm_px.shape[0] > IDX_NOSE_BRIDGE:
+            bridge = (
+                float(lm_px[IDX_NOSE_BRIDGE, 0]),
+                float(lm_px[IDX_NOSE_BRIDGE, 1]),
+            )
+        # Stillness is tracked on the registrar track; here luma + contrast only.
+        q = assess_frame_quality(
+            frame_bgr,
+            face_crop_bgr=crop,
+            nose_px=nose,
+            nose_bridge_px=bridge,
+            face_width_px=eye_px,
+            time_sec=time_sec,
+            mean_luma=mean_luma,
+            luma_min=luma_min,
+            luma_max=luma_max,
+            contrast_min_std=thr["contrast_min_std"],
+        )
+        note = q.quality_note()
         out.append(
             FaceSighting(
                 bbox_xyxy=(x1, y1, x2, y2),
@@ -235,6 +274,8 @@ def face_sightings_from_frame(
                 yaw_deg=yaw,
                 pitch_deg=pitch,
                 face_width_px=eye_px,
+                quality_note=note,
+                nose_xy=nose,
             )
         )
     return out

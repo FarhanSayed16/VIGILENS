@@ -76,7 +76,10 @@ def run_fake_live_session(
                     "persons_detected": len(seat_ids),
                     "persons_in_seats": len(seat_ids),
                     "time_sec": start + tick_seconds,
-                    "detection_hint": "Fake worker — synthetic detections",
+                    "detection_hint": (
+                        "Synthetic demo only — not the phone camera. "
+                        "Set USE_FAKE_WORKER=false for real faces."
+                    ),
                 }
             )
         usable = len(per_seat)
@@ -134,6 +137,10 @@ def run_real_live_session(
     cfg = config.load_config(config_path)
     wlen = float(window_seconds or 30.0)
     fps = float(config.sampling_fps(cfg) or 1.5)
+    live_min_usable_seats = int(config.min_usable_seats(cfg))
+    live_min_coverage_pct = float(config.min_coverage_pct(cfg))
+    live_min_sample_frac = float(config.min_usable_sample_frac(cfg))
+    live_partial_min_sec = float(config.partial_window_min_seconds(cfg))
 
     source: Any = contract.video_path or contract.source_url
     if not source:
@@ -211,7 +218,9 @@ def run_real_live_session(
     frame_i = 0
     t_start = time.monotonic()
     preview_fps = 12.0
-    metric_fps = max(float(fps), 2.5)
+    browser_cam = isinstance(source, str) and source.lower().startswith("browser:")
+    # Phone edge metrics can run faster than JPEG preview (~10 Hz).
+    metric_fps = 10.0 if browser_cam else max(float(fps), 2.5)
     metric_interval = 1.0 / metric_fps
     next_metric_at = 0.0
     registrar = FaceSeatRegistrar()
@@ -235,23 +244,184 @@ def run_real_live_session(
             )
         return rows
 
+    def _run_metric_tick(
+        *,
+        m_time: float,
+        image: Any,
+        width: int,
+        height: int,
+        prefer_edge: bool,
+    ) -> None:
+        nonlocal window_index, buffer, last_boxes, frame_i
+        luma = capture.frame_mean_luma(image) if image is not None else 0.0
+        sightings: List[Any] = []
+        hint = registrar.hint(m_time)
+        if prefer_edge:
+            try:
+                from app.cache.redis_client import get_live_ingest_metrics
+                from worker.edge_metrics import sightings_from_edge_payload
+
+                metrics, _mseq = get_live_ingest_metrics(contract.session_id)
+                if metrics:
+                    sightings = sightings_from_edge_payload(metrics)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("edge metrics read skipped: %s", type(exc).__name__)
+        if not sightings:
+            if landmarker is None:
+                hint = "Face model did not load — no seats will be registered."
+            elif image is None:
+                hint = "Waiting for camera frames…"
+            else:
+                sightings = vision_mediapipe.face_sightings_from_frame(
+                    landmarker,
+                    image,
+                    time_sec=m_time,
+                    min_eye_px=min(face_min, 18.0),
+                    quality_cfg=cfg.get("quality") or {},
+                )
+                hint = registrar.hint(m_time)
+        last_boxes = registrar.update(
+            sightings,
+            time_sec=m_time,
+            frame_width=width,
+            frame_height=height,
+        )
+        if image is not None and luma < 8.0:
+            hint = (
+                "Frames are almost black — check that the phone camera is allowed "
+                "and the lens is uncovered."
+            )
+        else:
+            q_notes = [s.quality_note for s in sightings if s.quality_note]
+            if q_notes:
+                tip_map = {
+                    "poor_lighting": "Camera lighting is hard to measure — adjust light.",
+                    "low_contrast": "Image looks washed out — check focus and lighting.",
+                    "camera_moving": "Hold the camera still — motion makes faces hard to measure.",
+                }
+                hint = tip_map.get(q_notes[0], registrar.hint(m_time))
+            elif not last_boxes and (landmarker is not None or prefer_edge):
+                hint = registrar.hint(m_time)
+            elif sightings:
+                hint = registrar.hint(m_time)
+        feats = registrar.to_features(
+            m_time,
+            facing_vector_norm=facing,
+            yaw_threshold_deg=yaw_thr,
+            pitch_down_threshold_deg=pitch_down,
+        )
+        locked = registrar.locked_ids()
+        if on_heartbeat:
+            on_heartbeat(
+                {
+                    "persons_detected": len(sightings),
+                    "persons_in_seats": len(locked),
+                    "time_sec": m_time,
+                    "detection_hint": hint,
+                    "frame_luma": luma,
+                    "worker_source": source if isinstance(source, str) else None,
+                    "preview_fps": preview_fps,
+                    "metric_fps": metric_fps,
+                    "tracked_seats": len(locked),
+                    "per_seat": _seat_rows(feats),
+                }
+            )
+        buffer.extend(feats)
+        while True:
+            w_end = (window_index + 1) * wlen
+            if m_time < w_end - 1e-6:
+                break
+            w_start = window_index * wlen
+            chunk = [f for f in buffer if w_start <= f.time_sec < w_end]
+            buffer = [f for f in buffer if f.time_sec >= w_end]
+            win_ids = list(registrar.locked_ids())
+            if not win_ids:
+                window_index += 1
+                continue
+            wins = aggregate_windows(
+                chunk,
+                expected_seat_ids=win_ids,
+                window_seconds=wlen,
+                topics=contract.topics,
+                modes=contract.modes,
+                sample_interval_sec=1.0 / metric_fps,
+                min_usable_seats=live_min_usable_seats,
+                min_coverage_pct=live_min_coverage_pct,
+                min_usable_sample_frac=live_min_sample_frac,
+            )
+            if wins:
+                w = wins[0]
+                w["start_sec"] = float(w_start)
+                w["end_sec"] = float(w_end)
+                per_seat = _per_seat_from_features(
+                    chunk,
+                    win_ids,
+                    teaching_mode=str(w.get("teaching_mode") or "explanation"),
+                    yaw_threshold_deg=yaw_thr,
+                    tier1_yaw_threshold_deg=tier1_yaw,
+                )
+                w["seat_stats"] = per_seat
+                groups = cluster_low_orientation_seats(per_seat)
+                windows_out.append(w)
+                if on_window:
+                    on_window(w, per_seat, groups)
+            window_index += 1
+            if on_progress:
+                elapsed = time.monotonic() - t_start
+                on_progress(min(90.0, 10.0 + (elapsed % 80)), "vision")
+        frame_i += 1
+
     if on_progress:
         on_progress(8.0, "ingest")
 
-    browser_cam = isinstance(source, str) and source.lower().startswith("browser:")
     if browser_cam:
         def _pull_phone_jpeg() -> tuple:
             from app.cache.redis_client import get_live_ingest_jpeg
 
             return get_live_ingest_jpeg(contract.session_id)
 
+        def _pull_phone_metrics() -> tuple:
+            from app.cache.redis_client import get_live_ingest_metrics
+
+            return get_live_ingest_metrics(contract.session_id)
+
         _hb("Waiting for this phone's camera… allow the permission prompt.")
-        frame_iter = capture.iter_pushed_jpegs(
+        for tick in capture.iter_pushed_phone(
             _pull_phone_jpeg,
-            sample_fps=preview_fps,
+            _pull_phone_metrics,
+            metric_fps=metric_fps,
             should_stop=should_stop,
             on_waiting=lambda msg: _hb(msg),
-        )
+        ):
+            if should_stop and should_stop():
+                break
+            if on_preview and tick.image is not None and tick.jpeg_updated:
+                try:
+                    jpeg = debug_overlay.encode_face_preview_jpeg(
+                        tick.image,
+                        last_boxes,
+                        quality=82,
+                        max_width=1100,
+                        banner=registrar.hint(float(tick.time_sec)),
+                    )
+                    if jpeg:
+                        on_preview(jpeg)
+                except Exception as exc:  # noqa: BLE001
+                    if frame_i < 3:
+                        logger.warning(
+                            "live preview encode skipped: %s: %s",
+                            type(exc).__name__,
+                            exc,
+                        )
+            if tick.time_sec + 1e-6 >= next_metric_at:
+                next_metric_at = float(tick.time_sec) + metric_interval
+                _run_metric_tick(
+                    m_time=float(tick.time_sec),
+                    image=tick.image,
+                    width=tick.width,
+                    height=tick.height,
+                    prefer_edge=True,
+                )
     else:
         frame_iter = capture.iter_sampled_frames(
             source,
@@ -259,128 +429,40 @@ def run_real_live_session(
             max_frames=None,
             config_path=config_path,
         )
-
-    for frame in frame_iter:
-        if should_stop and should_stop():
-            break
-
-        if on_preview:
-            try:
-                jpeg = debug_overlay.encode_face_preview_jpeg(
-                    frame.image,
-                    last_boxes,
-                    quality=82,
-                    max_width=1100,
-                    banner=registrar.hint(float(frame.time_sec)),
-                )
-                if jpeg:
-                    on_preview(jpeg)
-            except Exception as exc:  # noqa: BLE001
-                if frame_i < 3:
-                    logger.warning(
-                        "live preview encode skipped: %s: %s",
-                        type(exc).__name__,
-                        exc,
+        for frame in frame_iter:
+            if should_stop and should_stop():
+                break
+            if on_preview:
+                try:
+                    jpeg = debug_overlay.encode_face_preview_jpeg(
+                        frame.image,
+                        last_boxes,
+                        quality=82,
+                        max_width=1100,
+                        banner=registrar.hint(float(frame.time_sec)),
                     )
-
-        # Face landmarker stays on this thread. Seats come only from stable faces.
-        if frame.time_sec + 1e-6 >= next_metric_at:
-            next_metric_at = float(frame.time_sec) + metric_interval
-            m_time = float(frame.time_sec)
-            luma = capture.frame_mean_luma(frame.image)
-            if landmarker is None:
-                sightings = []
-                hint = "Face model did not load — no seats will be registered."
-            else:
-                sightings = vision_mediapipe.face_sightings_from_frame(
-                    landmarker,
-                    frame.image,
-                    time_sec=m_time,
-                    min_eye_px=min(face_min, 18.0),
+                    if jpeg:
+                        on_preview(jpeg)
+                except Exception as exc:  # noqa: BLE001
+                    if frame_i < 3:
+                        logger.warning(
+                            "live preview encode skipped: %s: %s",
+                            type(exc).__name__,
+                            exc,
+                        )
+            if frame.time_sec + 1e-6 >= next_metric_at:
+                next_metric_at = float(frame.time_sec) + metric_interval
+                _run_metric_tick(
+                    m_time=float(frame.time_sec),
+                    image=frame.image,
+                    width=frame.width,
+                    height=frame.height,
+                    prefer_edge=False,
                 )
-                hint = registrar.hint(m_time)
-            last_boxes = registrar.update(
-                sightings,
-                time_sec=m_time,
-                frame_width=frame.width,
-                frame_height=frame.height,
-            )
-            if luma < 8.0:
-                hint = (
-                    "Frames are almost black — check that the phone camera is allowed "
-                    "and the lens is uncovered."
-                )
-            elif not last_boxes and luma >= 8.0 and landmarker is not None:
-                hint = registrar.hint(m_time)
-            feats = registrar.to_features(
-                m_time,
-                facing_vector_norm=facing,
-                yaw_threshold_deg=yaw_thr,
-                pitch_down_threshold_deg=pitch_down,
-            )
-            locked = registrar.locked_ids()
-            if on_heartbeat:
-                on_heartbeat(
-                    {
-                        "persons_detected": len(sightings),
-                        "persons_in_seats": len(locked),
-                        "time_sec": m_time,
-                        "detection_hint": hint,
-                        "frame_luma": luma,
-                        "worker_source": source if isinstance(source, str) else None,
-                        "preview_fps": preview_fps,
-                        "metric_fps": metric_fps,
-                        "tracked_seats": len(locked),
-                        "per_seat": _seat_rows(feats),
-                    }
-                )
-            buffer.extend(feats)
-            while True:
-                w_end = (window_index + 1) * wlen
-                if m_time < w_end - 1e-6:
-                    break
-                w_start = window_index * wlen
-                chunk = [f for f in buffer if w_start <= f.time_sec < w_end]
-                buffer = [f for f in buffer if f.time_sec >= w_end]
-                win_ids = list(registrar.locked_ids())
-                if not win_ids:
-                    window_index += 1
-                    continue
-                wins = aggregate_windows(
-                    chunk,
-                    expected_seat_ids=win_ids,
-                    window_seconds=wlen,
-                    topics=contract.topics,
-                    modes=contract.modes,
-                    sample_interval_sec=1.0 / metric_fps,
-                    min_usable_seats=1,
-                    min_coverage_pct=1.0,
-                    min_usable_sample_frac=0.20,
-                )
-                if wins:
-                    w = wins[0]
-                    w["start_sec"] = float(w_start)
-                    w["end_sec"] = float(w_end)
-                    per_seat = _per_seat_from_features(
-                        chunk,
-                        win_ids,
-                        teaching_mode=str(w.get("teaching_mode") or "explanation"),
-                        yaw_threshold_deg=yaw_thr,
-                        tier1_yaw_threshold_deg=tier1_yaw,
-                    )
-                    w["seat_stats"] = per_seat
-                    groups = cluster_low_orientation_seats(per_seat)
-                    windows_out.append(w)
-                    if on_window:
-                        on_window(w, per_seat, groups)
-                window_index += 1
-                if on_progress:
-                    elapsed = time.monotonic() - t_start
-                    on_progress(min(90.0, 10.0 + (elapsed % 80)), "vision")
-
-        frame_i += 1
-        if contract.video_path and frame.time_sec > float(contract.duration_sec or 1e12):
-            break
+            if contract.video_path and frame.time_sec > float(
+                contract.duration_sec or 1e12
+            ):
+                break
 
     if buffer:
         w_start = window_index * wlen
@@ -396,10 +478,10 @@ def run_real_live_session(
                 topics=contract.topics,
                 modes=contract.modes,
                 sample_interval_sec=1.0 / metric_fps,
-                partial_window_min_seconds=5.0,
-                min_usable_seats=1,
-                min_coverage_pct=1.0,
-                min_usable_sample_frac=0.20,
+                partial_window_min_seconds=live_partial_min_sec,
+                min_usable_seats=live_min_usable_seats,
+                min_coverage_pct=live_min_coverage_pct,
+                min_usable_sample_frac=live_min_sample_frac,
             )
         if wins:
             w = wins[0]
