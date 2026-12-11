@@ -312,6 +312,97 @@ def iter_pushed_jpegs(
         time.sleep(0.04)
 
 
+@dataclass
+class PhoneTick:
+    """One phone live tick: optional JPEG frame + whether metrics seq advanced."""
+
+    time_sec: float
+    image: Optional[np.ndarray]
+    width: int
+    height: int
+    metrics_updated: bool
+    jpeg_updated: bool
+
+
+def iter_pushed_phone(
+    pull_jpeg: Callable[[], Tuple[Optional[bytes], int]],
+    pull_metrics: Callable[[], Tuple[Optional[dict], int]],
+    *,
+    metric_fps: float = 10.0,
+    should_stop: Optional[Callable[[], bool]] = None,
+    on_waiting: Optional[Callable[[str], None]] = None,
+) -> Generator[PhoneTick, None, None]:
+    """
+    Phone live loop paced by edge metrics (and JPEG when present).
+
+    Metrics can advance without a new JPEG so analysis is not gated by
+    sparse preview frames.
+    """
+    import time
+
+    target = max(2.5, float(metric_fps))
+    interval = 1.0 / target
+    t0 = time.monotonic()
+    last_jpeg_seq = -1
+    last_metrics_seq = -1
+    next_t = 0.0
+    last_wait_note = 0.0
+    last_image: Optional[np.ndarray] = None
+    last_w, last_h = 640, 480
+    got_any = False
+
+    while True:
+        if should_stop and should_stop():
+            return
+        jpeg, jseq = pull_jpeg()
+        metrics, mseq = pull_metrics()
+        now = time.monotonic() - t0
+        jpeg_updated = False
+        metrics_updated = False
+
+        if jpeg and jseq != last_jpeg_seq:
+            arr = np.frombuffer(jpeg, dtype=np.uint8)
+            frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            last_jpeg_seq = jseq
+            if frame is not None:
+                last_image = frame
+                last_h, last_w = frame.shape[:2]
+                jpeg_updated = True
+                got_any = True
+
+        if mseq != last_metrics_seq and metrics is not None:
+            last_metrics_seq = mseq
+            metrics_updated = True
+            got_any = True
+            # Prefer phone-reported size when we have not decoded a JPEG yet.
+            try:
+                fw = int(metrics.get("frame_width") or 0)
+                fh = int(metrics.get("frame_height") or 0)
+                if fw >= 8 and fh >= 8 and last_image is None:
+                    last_w, last_h = fw, fh
+            except Exception:  # noqa: BLE001
+                pass
+
+        if (jpeg_updated or metrics_updated) and now + 1e-6 >= next_t:
+            yield PhoneTick(
+                time_sec=round(now, 3),
+                image=last_image,
+                width=last_w,
+                height=last_h,
+                metrics_updated=metrics_updated,
+                jpeg_updated=jpeg_updated,
+            )
+            next_t = now + interval
+            continue
+
+        if not got_any and on_waiting and now - last_wait_note > 3.0:
+            last_wait_note = now
+            on_waiting(
+                "Waiting for this phone's camera. Tap Allow camera on the phone."
+            )
+        time.sleep(0.02)
+
+
 def collect_sample_timestamps(
     source: SourceRef,
     *,

@@ -85,7 +85,24 @@ def min_coverage_pct(config: Optional[Dict[str, Any]] = None) -> float:
 
 def min_usable_seats(config: Optional[Dict[str, Any]] = None) -> int:
     cfg = config if config is not None else load_config()
-    return int((cfg.get("coverage") or {}).get("min_usable_seats", 5))
+    return int((cfg.get("coverage") or {}).get("min_usable_seats", 1))
+
+
+def min_usable_sample_frac(config: Optional[Dict[str, Any]] = None) -> float:
+    cfg = config if config is not None else load_config()
+    return float((cfg.get("sampling") or {}).get("min_usable_sample_frac", 0.35))
+
+
+def partial_window_min_seconds(config: Optional[Dict[str, Any]] = None) -> float:
+    cfg = config if config is not None else load_config()
+    return float(
+        (cfg.get("sampling") or {}).get("partial_window_min_seconds", 15.0)
+    )
+
+
+def quality_section(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    cfg = config if config is not None else load_config()
+    return dict(cfg.get("quality") or {})
 
 
 def resolve_model_path(path: str | Path | None) -> Path:

@@ -49,7 +49,8 @@ def test_config_pilot_defaults():
     assert pitch_down_threshold_deg(cfg) == 20.0
     assert face_width_min_px(cfg) == 80.0
     assert min_coverage_pct(cfg) == 70.0
-    assert min_usable_seats(cfg) == 5
+    # Solo / phone pilot default in configs/default.yaml (raise to ~5 for classrooms)
+    assert min_usable_seats(cfg) == 1
 
 
 def test_face_board_vs_turn_away():

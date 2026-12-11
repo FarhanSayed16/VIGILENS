@@ -59,6 +59,65 @@ def _bootstrap_ci(
     return lo, hi
 
 
+def resample_features(
+    features: Sequence[SeatFrameFeature],
+    target_interval_sec: float = 0.4,
+) -> List[SeatFrameFeature]:
+    """
+    Map irregular samples onto a uniform time grid (per seat).
+
+    Nearest original sample within half-interval; burst timestamps do not
+    overweight one instant.
+    """
+    if not features or len(features) < 2 or target_interval_sec <= 0:
+        return list(features)
+
+    by_seat: Dict[str, List[SeatFrameFeature]] = defaultdict(list)
+    for f in features:
+        by_seat[f.seat_id].append(f)
+
+    out: List[SeatFrameFeature] = []
+    half = target_interval_sec / 2.0
+    for _sid, feats in by_seat.items():
+        feats = sorted(feats, key=lambda x: x.time_sec)
+        t_min = feats[0].time_sec
+        t_max = feats[-1].time_sec
+        if t_max <= t_min:
+            out.extend(feats)
+            continue
+        times = [f.time_sec for f in feats]
+        t = t_min
+        while t <= t_max + 1e-9:
+            best_i = 0
+            best_d = abs(times[0] - t)
+            for i in range(1, len(times)):
+                d = abs(times[i] - t)
+                if d < best_d:
+                    best_d = d
+                    best_i = i
+            if best_d <= half + 1e-9:
+                src = feats[best_i]
+                out.append(
+                    SeatFrameFeature(
+                        seat_id=src.seat_id,
+                        time_sec=float(t),
+                        occupied=src.occupied,
+                        target_oriented=src.target_oriented,
+                        yaw_prime_deg=src.yaw_prime_deg,
+                        pitch_deg=src.pitch_deg,
+                        head_down_cue=src.head_down_cue,
+                        hand_raised=src.hand_raised,
+                        tier=src.tier,
+                        data_quality_note=src.data_quality_note,
+                        person_conf=src.person_conf,
+                        face_width_px=src.face_width_px,
+                    )
+                )
+            t += target_interval_sec
+    out.sort(key=lambda f: (f.time_sec, f.seat_id))
+    return out
+
+
 def aggregate_windows(
     features: Sequence[SeatFrameFeature],
     *,
@@ -93,10 +152,7 @@ def aggregate_windows(
     if not features:
         return []
 
-    t_max = max(f.time_sec for f in features)
-    n_windows = max(1, int(math.ceil((t_max + 1e-9) / wlen)))
-
-    # Infer sample spacing for duration estimates
+    # Infer sample spacing, then resample onto a uniform grid.
     times = sorted({round(f.time_sec, 6) for f in features})
     if sample_interval_sec is None:
         if len(times) >= 2:
@@ -104,6 +160,10 @@ def aggregate_windows(
             sample_interval_sec = max(0.1, sum(deltas) / len(deltas))
         else:
             sample_interval_sec = 1.0
+    features = resample_features(features, target_interval_sec=float(sample_interval_sec))
+
+    t_max = max(f.time_sec for f in features)
+    n_windows = max(1, int(math.ceil((t_max + 1e-9) / wlen)))
 
     # Index: window_i → seat_id → list[SeatFrameFeature]
     buckets: Dict[int, Dict[str, List[SeatFrameFeature]]] = defaultdict(
