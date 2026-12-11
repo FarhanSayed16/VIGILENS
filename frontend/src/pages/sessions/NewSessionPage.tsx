@@ -19,14 +19,14 @@ const SOURCES: { id: SourceType; title: string; blurb: string }[] = [
     blurb: "Laptop camera — opens straight on the Lecture Console.",
   },
   {
-    id: "upload",
-    title: "Upload",
-    blurb: "MP4/WebM after class (optional Setup to attach the file).",
-  },
-  {
     id: "phone_rtsp",
     title: "Phone stream",
-    blurb: "IP Webcam / DroidCam / RTSP URL.",
+    blurb: "This phone’s camera (recommended) or an IP Webcam URL.",
+  },
+  {
+    id: "upload",
+    title: "Upload (after class)",
+    blurb: "Secondary path — MP4/WebM after the lecture. Live face seats are the main product.",
   },
 ];
 
@@ -187,7 +187,7 @@ export function NewSessionPage() {
                 <option value="">Select a room…</option>
                 {rooms.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.name} ({r.seat_count} seats)
+                    {r.name}
                   </option>
                 ))}
               </select>
@@ -253,7 +253,8 @@ export function NewSessionPage() {
               </>
             ) : sourceType === "upload" ? (
               <p style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
-                Next you will upload the lecture file on Setup.
+                Secondary after-class path. You will attach the file on Setup.
+                For live face registration, prefer Phone or Webcam.
               </p>
             ) : (
               <p style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
@@ -267,7 +268,7 @@ export function NewSessionPage() {
           <>
             <div className="privacy-banner">
               <strong>Privacy notice.</strong> Video is processed locally for
-              class-level orientation trends (TTOI). Raw video is purged after
+              class-level orientation trends (“faced the front”). Raw video is purged after
               analysis by default. No face recognition, no student names, no
               grading use. Students and institution have already consented for
               this pilot.

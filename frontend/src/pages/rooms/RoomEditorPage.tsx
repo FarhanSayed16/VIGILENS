@@ -58,7 +58,7 @@ export function RoomEditorPage() {
   const [tool, setTool] = useState<DrawTool>("click_target");
   const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [frameFile, setFrameFile] = useState<File | null>(null);
+  const [, setFrameFile] = useState<File | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -313,8 +313,8 @@ export function RoomEditorPage() {
         <div>
           <h1>{isNew ? "Create room" : "Edit room"}</h1>
           <p>
-            Quick calibration: three steps — frame, camera viewpoint, seats +
-            board. Advanced drawing is optional.
+            Quick setup: capture a frame, pick camera viewpoint, save. Faces
+            register as seats when the lecture starts. Advanced drawing is optional.
           </p>
         </div>
         <Link to="/rooms">Cancel</Link>
@@ -342,7 +342,7 @@ export function RoomEditorPage() {
             setTool("seat");
           }}
         >
-          Advanced draw
+          Advanced (optional)
         </button>
       </div>
 
@@ -582,8 +582,9 @@ export function RoomEditorPage() {
                   </label>
                 </div>
                 <p className="hint">
-                  Drag on the frame to draw. Amber dashed box = teaching target.
-                  Teal = seats.
+                  Optional for live lectures — faces register at Start. Use this
+                  mainly for board direction or after-class upload. Amber = board;
+                  teal = legacy drawn seats.
                 </p>
                 <SeatRegionCanvas
                   imageUrl={imageUrl}

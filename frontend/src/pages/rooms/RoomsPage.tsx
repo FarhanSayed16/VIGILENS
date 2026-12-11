@@ -39,8 +39,8 @@ export function RoomsPage() {
         <div>
           <h1>Rooms</h1>
           <p>
-            Reusable seat regions and teaching-target ROI. Regions are seats —
-            not named students.
+            Camera placement for a room. Seats register from faces when the
+            lecture starts — not named students.
           </p>
         </div>
         <Link className="btn-primary" to="/rooms/new">
@@ -55,8 +55,8 @@ export function RoomsPage() {
         <div className="empty-card">
           <h2>No rooms yet</h2>
           <p>
-            Create a room and draw seat regions plus a teaching target on a
-            calibration frame before starting sessions.
+            Create a room, pick where the camera sits, then start a lecture.
+            Faces register their own seats after Start.
           </p>
           <div className="btn-row">
             <Link className="btn-primary" to="/rooms/new">

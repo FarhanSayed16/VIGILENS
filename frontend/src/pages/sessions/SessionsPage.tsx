@@ -67,7 +67,7 @@ export function SessionsPage() {
     if (rooms.length === 0) {
       return {
         title: "Create a room first",
-        body: "Sessions need a room with seat regions and a teaching target before you record a lecture.",
+        body: "Sessions need a room. Seats appear from faces when you start the lecture.",
         primary: { to: "/rooms/new", label: "Create room" },
         secondary: null as { to: string; label: string } | null,
         clearFilters: false,
@@ -112,8 +112,8 @@ export function SessionsPage() {
         <div>
           <h1>Sessions</h1>
           <p>
-            Lecture units linked to a room. Class-level TTOI analysis comes after
-            video setup and the analysis job — not individual attention scores.
+            Lecture units linked to a room. Class-level “faced the front”
+            analysis comes after you run a session — not individual attention scores.
           </p>
         </div>
         <Link
