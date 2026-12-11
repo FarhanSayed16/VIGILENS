@@ -27,6 +27,7 @@ from app.cache.redis_client import (
     request_live_stop,
     set_job_status_cache,
     set_live_ingest_jpeg,
+    set_live_ingest_metrics,
     set_live_snapshot,
     try_acquire_analysis_lock,
 )
@@ -239,6 +240,13 @@ def ingest_phone_frame(db: Session, session_id: int, jpeg: bytes) -> None:
     if row is None:
         raise NotFoundError(f"Session {session_id} not found")
     set_live_ingest_jpeg(session_id, jpeg)
+
+
+def ingest_phone_metrics(db: Session, session_id: int, payload: Dict[str, Any]) -> None:
+    row = db.get(SessionModel, session_id)
+    if row is None:
+        raise NotFoundError(f"Session {session_id} not found")
+    set_live_ingest_metrics(session_id, payload)
 
 
 def start_live(db: Session, session_id: int, *, browser_camera: bool = False) -> LiveState:

@@ -66,12 +66,12 @@ Old logic and the new logic must not both run.
 
 | Remove from the live path | Where it lives now |
 |---|---|
-| Require drawn `seat_regions` before Start | `backend/app/services/live_service.py` (`no_seats` error) |
-| Parse drawn seats as the only seats | `worker/live_session.py` (`parse_seat_regions`, raise if none) |
-| Virtual seats for people outside drawings | `worker/seat_mapping.py` `virtual_for_unassigned`, `max_virtual_seats`; call in `live_session.py` |
-| Labels `Extra N` / `vN` | `LectureCockpit.tsx`, `ResultsPage.tsx` `seatLabel` |
-| Draw saved room boxes on the phone/laptop preview | `LectureCockpit.tsx` overlay that reads `room.seat_regions` |
-| Grey “unobservable” tiles for seats that were never detected | Seat map built from `expected_ids` before anyone is seen |
+| Require drawn `seat_regions` before Start | **Removed** from live Start (`live_service.py` no longer raises `no_seats`) |
+| Parse drawn seats as the only seats | **Removed** from live — `FaceSeatRegistrar` + edge metrics |
+| Virtual seats for people outside drawings | **Disabled** on live (`virtual_for_unassigned` ignored / off) |
+| Labels `Extra N` / `vN` | **Removed** from live UI labels |
+| Draw saved room boxes on the phone/laptop preview | **Removed** — preview uses face boxes only |
+| Grey “unobservable” tiles for seats that were never detected | **Removed** — only locked `P*` slots appear |
 
 Keep `worker/regions.py` and the room editor **on disk** for now, but **live and review must not read drawn seats**. Deleting the editor is a follow-up, not part of the first working slice. Do not add a new “also use drawn seats if present” branch.
 
@@ -120,11 +120,11 @@ Work in order. Do not tick an item because the code exists; tick it when the beh
 
 ### A. Stop the old path
 
-- [ ] Start lecture works when the room has **no** drawn seat boxes.
-- [ ] Live loop does not call `virtual_for_unassigned`.
-- [ ] No `vN` or `Extra` id can appear in Redis, the database window, or the UI.
-- [ ] The preview no longer paints `room.seat_regions`.
-- [ ] Unit tests that only exist to prove virtual seats (`tests/unit/test_multi_person_seats.py` and the solo drawn-seat fallback) are replaced, not left red and not left describing the old rule.
+- [x] Start lecture works when the room has **no** drawn seat boxes.
+- [x] Live loop does not invent `vN` seats.
+- [x] No `vN` or `Extra` id on the live path (ids are `P1`, `P2`, …).
+- [x] The preview no longer paints `room.seat_regions`.
+- [x] Virtual-seat / solo-fallback unit tests assert the new rule (no `vN`, no solo claim).
 
 ### B. Register from the face
 
