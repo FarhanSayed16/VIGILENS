@@ -71,6 +71,25 @@ export async function pushCameraFrame(sessionId: number, jpeg: Blob): Promise<vo
   }
 }
 
+/** On-device face metrics (no image). Worker prefers this over JPEG decode. */
+export async function pushEdgeMetrics(
+  sessionId: number,
+  payload: unknown,
+): Promise<void> {
+  const token = getAccessToken();
+  const res = await fetch(`${getApiBaseUrl()}/sessions/${sessionId}/live/metrics`, {
+    method: "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok && res.status !== 204) {
+    throw new Error(`edge metrics ${res.status}`);
+  }
+}
+
 export function stopLive(sessionId: number): Promise<LiveState> {
   return apiPost<LiveState>(`/sessions/${sessionId}/live/stop`);
 }
