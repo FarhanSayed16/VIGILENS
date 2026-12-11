@@ -42,6 +42,14 @@ def live_ingest_seq_key(session_id: int) -> str:
     return f"session:{session_id}:live_ingest_seq"
 
 
+def live_metrics_key(session_id: int) -> str:
+    return f"session:{session_id}:live_metrics"
+
+
+def live_metrics_seq_key(session_id: int) -> str:
+    return f"session:{session_id}:live_metrics_seq"
+
+
 def live_stop_key(session_id: int) -> str:
     return f"session:{session_id}:live_stop"
 

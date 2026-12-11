@@ -11,6 +11,8 @@ from app.cache.keys import (
     job_status_key,
     live_ingest_key,
     live_ingest_seq_key,
+    live_metrics_key,
+    live_metrics_seq_key,
     live_preview_key,
     live_snapshot_key,
     live_stop_key,
@@ -306,6 +308,50 @@ def get_live_ingest_jpeg(session_id: int) -> tuple[Optional[bytes], int]:
     elif not isinstance(jpeg, bytes):
         jpeg = None
     return jpeg, n
+
+
+def set_live_ingest_metrics(session_id: int, payload: Dict[str, Any]) -> None:
+    """Latest phone edge-landmark JSON (no image)."""
+    if not payload:
+        return
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    client = _ingest_redis()
+    pipe = client.pipeline()
+    pipe.set(live_metrics_key(session_id), raw, ex=12)
+    pipe.incr(live_metrics_seq_key(session_id))
+    pipe.expire(live_metrics_seq_key(session_id), 30)
+    pipe.execute()
+
+
+def get_live_ingest_metrics(session_id: int) -> tuple[Optional[Dict[str, Any]], int]:
+    try:
+        client = _ingest_redis()
+        raw, seq = client.mget(
+            live_metrics_key(session_id),
+            live_metrics_seq_key(session_id),
+        )
+    except Exception:  # noqa: BLE001
+        return None, 0
+    n = 0
+    if seq is not None:
+        try:
+            n = int(seq)
+        except (TypeError, ValueError):
+            n = 0
+    if isinstance(raw, memoryview):
+        raw = raw.tobytes()
+    elif isinstance(raw, bytearray):
+        raw = bytes(raw)
+    if not isinstance(raw, (bytes, str)):
+        return None, n
+    try:
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        data = json.loads(text)
+    except Exception:  # noqa: BLE001
+        return None, n
+    if not isinstance(data, dict):
+        return None, n
+    return data, n
 
 
 def request_live_stop(session_id: int) -> None:

@@ -30,7 +30,7 @@ def live_preview(
     _lecturer: CurrentLecturer,
     db: Session = Depends(get_db),
 ) -> Response:
-    """Worker camera frame with seat/person overlays (poll while live)."""
+    """Worker camera preview with face boxes (poll while live)."""
     jpeg = live_service.get_preview_jpeg(db, session_id)
     if not jpeg:
         # 204 — no body; clients treat as “not ready” without 404 noise
@@ -61,6 +61,37 @@ async def live_camera_frame(
             code="bad_camera_frame",
         )
     live_service.ingest_phone_frame(db, session_id, body)
+    return Response(status_code=204)
+
+
+@router.post("/metrics", status_code=204)
+async def live_edge_metrics(
+    session_id: int,
+    request: Request,
+    _lecturer: CurrentLecturer,
+    db: Session = Depends(get_db),
+) -> Response:
+    """Compact face metrics from on-device MediaPipe (no image bytes)."""
+    import json
+
+    body = await request.body()
+    if len(body) < 2 or len(body) > 200_000:
+        raise AppError(
+            "Expected a small JSON metrics payload",
+            status_code=400,
+            code="bad_metrics",
+        )
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise AppError(
+            "Metrics must be JSON",
+            status_code=400,
+            code="bad_metrics",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise AppError("Metrics must be an object", status_code=400, code="bad_metrics")
+    live_service.ingest_phone_metrics(db, session_id, payload)
     return Response(status_code=204)
 
 

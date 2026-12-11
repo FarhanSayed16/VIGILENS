@@ -5,8 +5,8 @@
 version: 1
 
 sampling:
-  # Live cockpit boosts preview (~18 fps) and metrics (≥2.5 fps) separately.
-  frames_per_second: 2.5          # metric sample rate for live / batch
+  # Webcam/batch metric rate. Phone browser live uses ~10 Hz edge metrics.
+  frames_per_second: 2.5          # metric sample rate for webcam / batch
   window_seconds: 30              # TTOI aggregation window
   partial_window_min_seconds: 15  # below this → partial_window, no decline alert
   min_usable_sample_frac: 0.35    # seat usable in window if ≥ this fraction observable
@@ -54,3 +54,19 @@ privacy:
   purge_video_after_analysis: true
   store_face_crops: false
   store_embeddings: false
+
+# Frame quality for orientation honesty (not attention / engagement).
+quality:
+  luma_min: 40
+  luma_max: 230
+  contrast_min_std: 15.0
+  stillness_window_sec: 1.0
+  stillness_max_ratio: 0.35
+  # Prefer forehead skin ROI when landmarks exist (Phase 3).
+  prefer_skin_roi_luma: true
+  skin_luma_min: 70
+  skin_luma_max: 210
+
+# Decline onset can be refined within a window (seconds of precision).
+decline_onset:
+  interpolate: true
