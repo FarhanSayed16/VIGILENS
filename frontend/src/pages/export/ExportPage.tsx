@@ -114,7 +114,7 @@ export function ExportPage() {
       <h1>Export & retention</h1>
       <p className="export-lead">
         Take class-level aggregates with you. Raw video stays temporary — purge
-        removes the file while keeping TTOI windows and events.
+        removes the file while keeping “faced the front” windows and events.
       </p>
 
       {error ? <p className="sessions-error">{error}</p> : null}
@@ -124,7 +124,7 @@ export function ExportPage() {
         <h2>Download CSV</h2>
         <p>Includes session metadata, topics, windows, and candidate decline events.</p>
         <ul>
-          <li>Included: TTOI, coverage, modes, quality notes, decline depth</li>
+          <li>Included: faced the front, coverage, modes, quality notes, decline depth</li>
           <li>Excluded: video file paths, face data, student identity</li>
         </ul>
         <button

@@ -18,7 +18,7 @@ export function PrivacyPage({ publicLayout = false }: Props) {
       {publicLayout ? <h1>Privacy notice</h1> : null}
       <p>
         VIGILENS processes consented classroom video locally to produce
-        class-level teaching-target orientation (TTOI) timelines.
+        class-level “faced the front” timelines (orientation toward the teaching area).
       </p>
       <ul>
         <li>No face recognition or student identity matching</li>

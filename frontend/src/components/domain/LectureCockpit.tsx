@@ -2,7 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Play, Square } from "lucide-react";
 import type { LectureSession } from "../../api/sessions";
-import { fetchLivePreviewBlob, pushCameraFrame, type LiveState } from "../../api/live";
+import {
+  fetchLivePreviewBlob,
+  pushCameraFrame,
+  pushEdgeMetrics,
+  type LiveState,
+} from "../../api/live";
+import {
+  createEdgeLandmarker,
+  detectEdgeFrame,
+} from "../../lib/edgeLandmarker";
 import { shouldUsePhoneCamera } from "../../lib/phoneCamera";
 import { formatElapsed } from "../../api/topics";
 import "./lecture-cockpit.css";
@@ -26,7 +35,7 @@ type Props = {
   starting: boolean;
   stopping: boolean;
   error: string | null;
-  onStart: () => void;
+  onStart: (opts?: { browserCamera?: boolean }) => void;
   onStop: () => void;
   secondaryLabel?: string | null;
 };
@@ -47,6 +56,7 @@ export function LectureCockpit({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [phoneReady, setPhoneReady] = useState(false);
   const [phoneFacing, setPhoneFacing] = useState<"user" | "environment">("user");
+  const [edgeMode, setEdgeMode] = useState<"loading" | "on" | "jpeg">("loading");
   const [workerPreviewUrl, setWorkerPreviewUrl] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const isLive = live?.running === true || session.status === "live";
@@ -149,37 +159,86 @@ export function LectureCockpit({
     if (!usePhoneCam || !phoneReady || (!isLive && !starting)) return;
     let stopped = false;
     let busy = false;
+    let edge: Awaited<ReturnType<typeof createEdgeLandmarker>> | null = null;
+    let edgeFailed = false;
+    let t0 = performance.now();
+    let jpegEvery = 0;
     const canvas = document.createElement("canvas");
+
+    setEdgeMode("loading");
+    void (async () => {
+      try {
+        edge = await createEdgeLandmarker();
+        if (!stopped) setEdgeMode("on");
+      } catch {
+        edgeFailed = true;
+        edge = null;
+        if (!stopped) setEdgeMode("jpeg");
+      }
+    })();
+
     const tick = async () => {
       if (stopped || busy) return;
       const video = videoRef.current;
       if (!video || video.readyState < 2) return;
       const vw = video.videoWidth || 640;
       const vh = video.videoHeight || 480;
-      const w = Math.min(960, vw);
-      const h = Math.max(1, Math.round(w * (vh / vw)));
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(video, 0, 0, w, h);
       busy = true;
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob((b) => resolve(b), "image/jpeg", 0.72),
-      );
-      if (blob && !stopped) {
-        try {
+      const elapsed = (performance.now() - t0) / 1000;
+      try {
+        if (edge && !edgeFailed) {
+          const frame = detectEdgeFrame(edge, video, elapsed);
+          if (frame) {
+            await pushEdgeMetrics(session.id, frame);
+          }
+          // Preview JPEG ~3/s; metrics already went at ~10/s.
+          jpegEvery += 1;
+          if (jpegEvery % 3 !== 0) {
+            busy = false;
+            return;
+          }
+        }
+        const maxW = edge && !edgeFailed ? 640 : 960;
+        const w = Math.min(maxW, vw);
+        const h = Math.max(1, Math.round(w * (vh / vw)));
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          busy = false;
+          return;
+        }
+        ctx.drawImage(video, 0, 0, w, h);
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), "image/jpeg", edge && !edgeFailed ? 0.55 : 0.72),
+        );
+        if (blob && !stopped) {
           await pushCameraFrame(session.id, blob);
-        } catch {
-          /* next tick */
+        }
+      } catch {
+        /* next tick — if edge breaks, fall back to JPEG-only */
+        if (edge) {
+          edgeFailed = true;
+          try {
+            edge.close();
+          } catch {
+            /* ignore */
+          }
+          edge = null;
+          if (!stopped) setEdgeMode("jpeg");
         }
       }
       busy = false;
     };
-    const id = window.setInterval(() => void tick(), 140);
+    const id = window.setInterval(() => void tick(), edgeFailed ? 140 : 100);
     return () => {
       stopped = true;
       window.clearInterval(id);
+      try {
+        edge?.close();
+      } catch {
+        /* ignore */
+      }
     };
   }, [usePhoneCam, phoneReady, isLive, starting, session.id]);
 
@@ -222,7 +281,7 @@ export function LectureCockpit({
     };
   }, [session.source_type, session.id, workerOwnsCamera, usePhoneCam]);
 
-  // Draw seat ROI boxes on preview (geometry guide — not YOLO face boxes)
+  // Face count badge only — seats come from registered faces, not drawn ROIs
   useEffect(() => {
     const video = videoRef.current;
     const canvas = overlayRef.current;
@@ -346,12 +405,21 @@ export function LectureCockpit({
         >
           {live?.detection_hint ||
             (persons == null
-              ? "Camera starting… seat colors update every ~30s; people count updates sooner."
+              ? "Camera starting… faces register after they hold still; class measure updates every ~30s."
               : persons > 0
                 ? `Seeing ${persons} face(s)${
                     inSeats != null ? `, ${inSeats} registered` : ""
                   }.`
                 : "No face yet — look at the camera and hold still.")}
+          {usePhoneCam ? (
+            <span className="edge-mode-pill">
+              {edgeMode === "on"
+                ? "On-phone face tracking"
+                : edgeMode === "jpeg"
+                  ? "JPEG fallback"
+                  : "Loading face model…"}
+            </span>
+          ) : null}
           <Link to={`/rooms/${session.room_config_id}/edit`}>Room camera</Link>
         </div>
       ) : null}
@@ -460,7 +528,7 @@ export function LectureCockpit({
               <div className="preview-placeholder">
                 {isLive
                   ? "Worker is sampling the session source — preview arrives shortly."
-                  : "Upload / RTSP sessions use the worker camera — Start lecture to analyze."}
+                  : "Upload is a secondary after-class path. Prefer phone or webcam for live face registration."}
               </div>
             )}
             {previewError ? <p className="preview-err">{previewError}</p> : null}
@@ -469,7 +537,7 @@ export function LectureCockpit({
                 ? "This phone is the camera. Allow the prompt, then Start lecture. Frames are sent to the computer for analysis — no names are stored."
                 : isLive
                   ? "Live camera with seat boxes and people highlights — anonymous, not face identity."
-                  : "Align yourself inside the seat outline, then Start lecture. During live you’ll see the worker feed."}
+                  : "Face the camera, hold still for a couple of seconds after Start, then faces register themselves."}
             </p>
           </div>
           {secondaryLabel ? (
