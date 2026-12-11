@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
 from worker.features import SeatFrameFeature
+from worker.frame_quality import StillnessTracker
 from worker.regions import is_target_oriented, yaw_relative_to_target_deg
 
 BBox = Tuple[float, float, float, float]
@@ -45,6 +46,9 @@ class FaceSighting:
     yaw_deg: Optional[float] = None
     pitch_deg: Optional[float] = None
     face_width_px: float = 0.0
+    # Orientation honesty: poor_lighting / low_contrast / camera_moving
+    quality_note: Optional[str] = None
+    nose_xy: Optional[Tuple[float, float]] = None
 
 
 @dataclass
@@ -68,6 +72,8 @@ class _Track:
     yaw_deg: Optional[float] = None
     pitch_deg: Optional[float] = None
     face_width_px: float = 0.0
+    quality_note: Optional[str] = None
+    stillness: StillnessTracker = field(default_factory=StillnessTracker)
 
 
 @dataclass
@@ -142,6 +148,7 @@ class FaceSeatRegistrar:
                 yaw_deg=sight.yaw_deg,
                 pitch_deg=sight.pitch_deg,
                 face_width_px=sight.face_width_px,
+                quality_note=sight.quality_note,
             )
             self._tracks.append(track)
 
@@ -185,6 +192,19 @@ class FaceSeatRegistrar:
         track.yaw_deg = sight.yaw_deg
         track.pitch_deg = sight.pitch_deg
         track.face_width_px = sight.face_width_px
+        # Merge sighting quality with nose-stillness (camera wave).
+        note = sight.quality_note
+        if sight.nose_xy is not None:
+            still = track.stillness.update(
+                time_sec,
+                sight.nose_xy[0],
+                sight.nose_xy[1],
+                float(sight.face_width_px or 1.0),
+            )
+            if not still:
+                note = note or "camera_moving"
+                track.moving = True
+        track.quality_note = note
         if track.slot_id is None and track.stable_sec >= self.stable_sec:
             track.slot_id = f"P{self._next_slot}"
             self._next_slot += 1
@@ -202,14 +222,14 @@ class FaceSeatRegistrar:
         for t in self._tracks:
             if not t.slot_id:
                 continue
-            if not t.seen or t.yaw_deg is None:
+            if not t.seen or t.yaw_deg is None or t.quality_note:
                 out.append(
                     SeatFrameFeature(
                         seat_id=t.slot_id,
                         time_sec=time_sec,
                         occupied=True,
                         tier=None,
-                        data_quality_note="unobservable",
+                        data_quality_note=t.quality_note or "unobservable",
                     )
                 )
                 continue

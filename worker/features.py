@@ -199,6 +199,19 @@ def fuse_seat_feature(
         crop, _offset = _person_face_crop(frame_bgr, person)
         # Person-bbox crop only — no full-frame fallback (avoids wrong-face→seat)
         if crop is not frame_bgr and crop.size > 0:
+            from worker.frame_quality import assess_frame_quality
+
+            q = assess_frame_quality(frame_bgr, face_crop_bgr=crop, time_sec=time_sec)
+            if not q.usable:
+                return SeatFrameFeature(
+                    seat_id=seat_id,
+                    time_sec=time_sec,
+                    occupied=True,
+                    tier=None,
+                    data_quality_note=q.quality_note() or "unobservable",
+                    person_conf=person.conf,
+                    hand_raised=person.hand_raised(),
+                )
             head = estimate_head_pose(
                 landmarker,
                 crop,

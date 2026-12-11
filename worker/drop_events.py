@@ -43,6 +43,33 @@ def _evidence_ok(window: Dict[str, Any], *, min_coverage_pct: float, min_usable_
     return True
 
 
+def interpolate_decline_onset(
+    smooth: Sequence[Optional[float]],
+    *,
+    baselines: Sequence[Optional[float]],
+    threshold: float,
+    window_seconds: float,
+) -> Optional[float]:
+    """
+    Sub-window second when smoothed TTOI crossed (baseline - threshold).
+
+    Linear interpolation between consecutive smoothed samples.
+    """
+    wlen = max(1e-6, float(window_seconds))
+    for i in range(1, len(smooth)):
+        a, b = smooth[i - 1], smooth[i]
+        base = baselines[i]
+        if a is None or b is None or base is None:
+            continue
+        level = float(base) - float(threshold)
+        if a >= level and b < level:
+            denom = a - b
+            frac = (a - level) / (denom + 1e-12) if abs(denom) > 1e-12 else 0.0
+            frac = max(0.0, min(1.0, frac))
+            return (i - 1 + frac) * wlen
+    return None
+
+
 def detect_declines(
     windows: Sequence[Dict[str, Any]],
     *,
@@ -53,6 +80,7 @@ def detect_declines(
     min_persist_windows: int = 2,
     min_coverage_pct: float = 70.0,
     min_usable_seats: int = 5,
+    interpolate_onset: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Method A: median-smooth TTOI, baseline = median of prior ~3 min, flag drops.
@@ -74,23 +102,27 @@ def detect_declines(
 
     drops: List[Optional[float]] = []
     flags: List[bool] = []
+    baselines: List[Optional[float]] = []
     for i, w in enumerate(windows):
         if not _evidence_ok(
             w, min_coverage_pct=min_coverage_pct, min_usable_seats=min_usable_seats
         ):
             drops.append(None)
             flags.append(False)
+            baselines.append(None)
             continue
         sm = smooth[i]
         if sm is None:
             drops.append(None)
             flags.append(False)
+            baselines.append(None)
             continue
         # Baseline from previous smoothed windows only
         prior = [v for v in smooth[max(0, i - baseline_k) : i] if v is not None]
         if len(prior) < max(2, baseline_k // 2):
             drops.append(None)
             flags.append(False)
+            baselines.append(None)
             continue
         prior_sorted = sorted(prior)
         mid = len(prior_sorted) // 2
@@ -101,6 +133,7 @@ def detect_declines(
         drop = float(baseline) - float(sm)
         drops.append(drop)
         flags.append(drop >= min_drop_points)
+        baselines.append(float(baseline))
 
     # Persist ≥ min_persist_windows consecutive flags
     candidate = [False] * len(windows)
@@ -134,9 +167,22 @@ def detect_declines(
             if drops[j] is not None:
                 max_drop = max(max_drop, float(drops[j]))
         w0, w1 = windows[i], windows[j]
+        start_sec = float(w0["start_sec"])
+        if interpolate_onset and i > 0:
+            # Look at the step into the first flagged window.
+            a, b = smooth[i - 1], smooth[i]
+            base = baselines[i]
+            if a is not None and b is not None and base is not None:
+                level = float(base) - float(min_drop_points)
+                if a >= level and b < level:
+                    denom = a - b
+                    frac = (a - level) / (denom + 1e-12) if abs(denom) > 1e-12 else 0.0
+                    frac = max(0.0, min(1.0, frac))
+                    start_sec = float(w0["start_sec"]) - wlen + frac * wlen
+                    start_sec = max(0.0, start_sec)
         events.append(
             {
-                "start_sec": float(w0["start_sec"]),
+                "start_sec": start_sec,
                 "end_sec": float(w1["end_sec"]),
                 "depth": round(float(max_drop), 1),
                 "coverage_pct": w1.get("coverage_pct"),
