@@ -18,12 +18,13 @@
 | `pitch_down_threshold_deg` | **20** | Head-down cue (+pitch = look down) |
 | `face_width_min_px` | **80** | Tier-2 gate; below → Tier-1 or unobservable |
 | `min_coverage_pct` | **70** | Below → null TTOI, no declines |
-| `min_usable_seats` | **5** | Also suppress declines |
+| `min_usable_seats` | **1** (pilot / phone); use **~5** for multi-student classrooms | Also suppress declines |
 | `partial_window_min_seconds` | **15** | Partial → no decline alert |
+| `min_usable_sample_frac` | **0.35** | Seat usable in window if ≥ this fraction observable |
 | `min_drop_points` | **10** | Decline vs ~3 min baseline |
 | `min_persist_windows` | **2** | Decline must persist |
 | `window_seconds` | **30** | Aggregation |
-| `frames_per_second` | **1.5** | Sample rate |
+| `frames_per_second` | **2.5** (webcam/batch); phone live ~10 Hz edge | Sample rate |
 
 ## Scripted behaviours verified
 

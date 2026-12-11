@@ -80,6 +80,19 @@ npm run dev
 
 Open http://localhost:5173 → login → Rooms → Sessions → **Start lecture** → Stop → Review.
 
+### Phone on the LAN (real faces)
+
+1. Backend must use **`USE_FAKE_WORKER=false`** (see above). Fake worker shows synthetic numbers and is **not** the phone camera.
+2. Frontend prints a **Network** HTTPS URL (e.g. `https://192.168.0.104:5173`). Open that on the phone — not `http://` and not a pasted site URL as a stream.
+3. Certificate warning: Advanced → Proceed. Then **Allow** the camera.
+4. New session → Phone → **This phone’s camera** → Console → Start → hold still ~2 s until `P1` locks.
+5. Wait until faces are registered **before** expecting a ~30 s “faced the front” window.
+6. After changing `worker/` files, restart the API (or wait for `--reload`) so the live loop picks up changes.
+
+Acceptance steps: [docs/LIVE_ACCEPTANCE.md](docs/LIVE_ACCEPTANCE.md).
+
+If the live banner says **synthetic** / fake worker, you are not on the phone camera path — fix the backend env and restart.
+
 ---
 
 ## Stop
@@ -115,8 +128,8 @@ alembic upgrade head
 
 | Goal | Backend env |
 |---|---|
-| Live webcam + YOLO (classroom) | `USE_FAKE_WORKER=false` |
-| Click through UI with fake numbers | `USE_FAKE_WORKER=true` |
+| Live phone / webcam with real faces (product) | `USE_FAKE_WORKER=false` |
+| Click through UI with fake numbers only | `USE_FAKE_WORKER=true` (status says synthetic) |
 | Cap frames on a short test | `$env:WORKER_MAX_FRAMES = "90"` |
 
 ---
@@ -144,7 +157,9 @@ python worker\scripts\smoke_real_job.py
 | Backend cannot connect to Postgres / Redis | `docker compose up -d` then `docker compose ps` |
 | `alembic` / import errors | Activate `backend\.venv` first |
 | Camera locked / 0 people | Close other apps using the webcam; Start lecture again |
+| Phone never prompts for camera | Use HTTPS Network URL; proceed past cert; Allow |
+| Hint says synthetic / fake | Restart backend with `USE_FAKE_WORKER=false` |
 | Port 8000 or 5173 already in use | Stop the old process or change the port |
 | Python wheels fail | Use 3.12: `py -3.12 -m venv backend\.venv` |
 
-More detail: [README.md](README.md) · [worker/README.md](worker/README.md) · [docs/DEMO_DRY_RUN.md](docs/DEMO_DRY_RUN.md)
+More detail: [README.md](README.md) · [docs/LIVE_ACCEPTANCE.md](docs/LIVE_ACCEPTANCE.md) · [worker/README.md](worker/README.md) · [docs/DEMO_DRY_RUN.md](docs/DEMO_DRY_RUN.md)
